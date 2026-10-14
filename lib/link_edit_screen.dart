@@ -68,6 +68,13 @@ class _LinkEditScreenState extends State<LinkEditScreen> {
     // Set initial URL text state
     _hasUrlText = _urlController.text.trim().isNotEmpty;
     print('LinkEditScreen: Initial _hasUrlText: $_hasUrlText');
+    // An initial URL is an already-saved (already-good) link — treat it as
+    // already auto-verified so merely opening/clicking into the Edit Link
+    // dialog doesn't re-run the "Checking if this link works..." fetch. Only a
+    // genuine change to a different URL should trigger verification.
+    if (_hasUrlText) {
+      _lastAutoVerifiedUrl = _urlController.text.trim();
+    }
     // Add listener for URL text changes
     _urlController.addListener(_updateUrlTextState);
   }
