@@ -839,23 +839,7 @@ class _LetterboxdImportScreenState extends State<LetterboxdImportScreen> {
         }
 
         // Update the task with the new description
-        final updatedTask = Task(
-          id: task.id,
-          categoryId: task.categoryId,
-          headline: task.headline,
-          notes: formattedNotes,
-          ownerId: task.ownerId,
-          createdAt: task.createdAt,
-          suggestibleAt: task.suggestibleAt,
-          triggersAt: task.triggersAt,
-          deferral: task.deferral,
-          links: task.links,
-          processedLinks: task.processedLinks,
-          finished: task.finished,
-          shared: task.shared,
-          originalId: task.originalId,
-          dirty: true, // Mark as dirty to trigger database update
-        );
+        final updatedTask = task.copyWith(notes: formattedNotes, dirty: true);
         await cacheManager.updateTask(updatedTask);
         updatedCount++;
 

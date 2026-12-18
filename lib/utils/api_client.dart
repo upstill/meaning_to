@@ -161,6 +161,31 @@ class ApiClient {
     }
   }
 
+  /// Set a task's priority (0–5); optionally also reset/set its hit count.
+  static Future<void> updateTaskPriority(int taskId, int priority,
+      {int? hitCount}) async {
+    try {
+      await _supabase.from('Tasks').update({
+        'priority': priority,
+        if (hitCount != null) 'hit_count': hitCount,
+      }).eq('id', taskId);
+    } catch (e) {
+      print('Error updating task priority in Supabase: $e');
+      rethrow;
+    }
+  }
+
+  static Future<void> updateTaskHitCount(int taskId, int hitCount) async {
+    try {
+      await _supabase
+          .from('Tasks')
+          .update({'hit_count': hitCount}).eq('id', taskId);
+    } catch (e) {
+      print('Error updating task hit_count in Supabase: $e');
+      rethrow;
+    }
+  }
+
   static Future<void> updateTaskShared(int taskId, bool shared) async {
     try {
       await _supabase
@@ -178,7 +203,7 @@ class ApiClient {
       final response = await _supabase
           .from('Tasks')
           .select(
-              'id,headline,notes,synopsis,category_id,owner_id,finished,shared,links,original_id,suggestible_at,created_at')
+              'id,headline,notes,synopsis,category_id,owner_id,finished,shared,links,original_id,suggestible_at,created_at,priority,hit_count')
           .eq('category_id', categoryId)
           .eq('owner_id', userId)
           .order('suggestible_at', ascending: true)
@@ -199,7 +224,7 @@ class ApiClient {
       final response = await _supabase
           .from('Tasks')
           .select(
-              'id,headline,notes,synopsis,category_id,owner_id,finished,shared,links,original_id,suggestible_at,created_at')
+              'id,headline,notes,synopsis,category_id,owner_id,finished,shared,links,original_id,suggestible_at,created_at,priority,hit_count')
           .eq('category_id', categoryId)
           .order('suggestible_at', ascending: true)
           .order('created_at', ascending: false);

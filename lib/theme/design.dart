@@ -10,7 +10,8 @@ import 'package:flutter/material.dart';
 /// and `AppButtons` (lib/utils/app_buttons.dart) derive everything from these,
 /// and screens reference them via [AppColors] (a thin alias kept for
 /// convenience). Scheme in force: "Refined Blue" (one brand blue does the
-/// primary work; green = success only, red = destructive, amber = highlight).
+/// primary work; green = success only — except the task-priority swatch — red =
+/// destructive, amber = highlight).
 ///
 /// Keep this file free of widget-building logic — it holds decisions (values),
 /// not wiring. The wiring lives in app_theme.dart.
@@ -27,6 +28,26 @@ class Design {
   static const Color success = Color(0xFF2E9E5B); // 'done' states only
   static const Color danger = Color(0xFFE5484D); // delete / destructive
   static const Color highlight = Color(0xFFF5A623); // snag / unseen badge
+
+  // ── TASK PRIORITY SWATCH (index = priority 0–5; 2 is neutral) ───────────
+  // Amber for "bad" (0–1), slate grey neutral (2), deepening green for
+  // "good" (3–5). A deliberate exception to "green = success only".
+  static const List<Color> priorityColors = [
+    Color(0xFFD9822B), // 0 — lowest (deep amber)
+    Color(0xFFF5C36B), // 1 — low (light amber)
+    Color(0xFFB8BFCA), // 2 — neutral (slate)
+    Color(0xFFA6DDB6), // 3 — high (light green)
+    Color(0xFF5CBF80), // 4 — higher
+    Color(0xFF2E9E5B), // 5 — highest (= Design.success)
+  ];
+  static const List<String> priorityLabels = [
+    'Lowest',
+    'Low',
+    'Neutral',
+    'High',
+    'Higher',
+    'Highest',
+  ];
 
   // ── SURFACES / NEUTRALS ──────────────────────────────────────────────────
   static const Color background = Color(0xFFF7F8FA); // scaffold

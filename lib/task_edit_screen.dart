@@ -642,6 +642,8 @@ class _TaskEditScreenState extends State<TaskEditScreen> {
       suggestibleAt: _localTask!.suggestibleAt,
       finished: _localTask!.finished,
       shared: _isShared,
+      priority: _localTask!.priority,
+      hitCount: _localTask!.hitCount,
     );
   }
 
@@ -1236,6 +1238,8 @@ class _TaskEditScreenState extends State<TaskEditScreen> {
               finished: updatedTask.finished,
               shared: updatedTask.shared,
               originalId: updatedTask.originalId,
+              priority: updatedTask.priority,
+              hitCount: updatedTask.hitCount,
             );
             print('TaskEditScreen: Updated local task with synopsis');
           } else {

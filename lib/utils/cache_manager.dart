@@ -424,12 +424,53 @@ class CacheManager with PerformanceMonitoring {
       return null;
     }
 
-    // Return a random unfinished task
-    final random =
-        DateTime.now().millisecondsSinceEpoch % unfinishedTasks.length;
-    final selectedTask = unfinishedTasks[random];
+    // Strict priority ordering: only the highest-priority tier among the
+    // suggestible tasks is eligible; pick randomly within that tier. Lower
+    // tiers surface once higher ones are deferred (Hit Me) or finished.
+    final topPriority =
+        unfinishedTasks.map((t) => t.priority).reduce((a, b) => a > b ? a : b);
+    final tier =
+        unfinishedTasks.where((t) => t.priority == topPriority).toList();
+
+    final random = DateTime.now().millisecondsSinceEpoch % tier.length;
+    final selectedTask = tier[random];
     // Selected task: ${selectedTask.headline}
     return selectedTask;
+  }
+
+  /// Set a task's priority (clamped to 0–5) and reset its Hit Me count.
+  /// Writes priority + hit_count directly (they are not part of the generic
+  /// [updateTask] payload).
+  Future<Task?> setTaskPriority(int taskId, int priority) async {
+    final taskIndex = _currentTasks?.indexWhere((t) => t.id == taskId) ?? -1;
+    final newPriority = Task.clampPriority(priority);
+    if (!_isUnsavedCategory) {
+      await ApiClient.updateTaskPriority(taskId, newPriority, hitCount: 0);
+    }
+    if (taskIndex == -1) return null;
+    final updated =
+        _currentTasks![taskIndex].copyWith(priority: newPriority, hitCount: 0);
+    _currentTasks![taskIndex] = updated;
+    _sortTasks();
+    _cacheChangeController.add(null);
+    return updated;
+  }
+
+  /// Record one Hit Me pass over [taskId]; returns the updated task (with the
+  /// incremented hitCount), or null if it isn't in the cache.
+  Future<Task?> recordHit(int taskId) async {
+    final taskIndex = _currentTasks?.indexWhere((t) => t.id == taskId) ?? -1;
+    if (taskIndex == -1) return null;
+    final task = _currentTasks![taskIndex];
+    final updated = task.copyWith(
+        hitCount: task.hitCount >= Task.kMaxHitCount
+            ? Task.kMaxHitCount
+            : task.hitCount + 1);
+    if (!_isUnsavedCategory) {
+      await ApiClient.updateTaskHitCount(taskId, updated.hitCount);
+    }
+    _currentTasks![taskIndex] = updated;
+    return updated;
   }
 
   /// Mark a task as finished
@@ -440,21 +481,7 @@ class CacheManager with PerformanceMonitoring {
     }
 
     final task = _currentTasks![taskIndex];
-    final updatedTask = Task(
-      id: task.id,
-      categoryId: task.categoryId,
-      headline: task.headline,
-      notes: task.notes,
-      ownerId: task.ownerId,
-      createdAt: task.createdAt,
-      suggestibleAt: task.suggestibleAt,
-      triggersAt: task.triggersAt,
-      deferral: task.deferral,
-      links: task.links,
-      processedLinks: task.processedLinks,
-      finished: true,
-      dirty: true, // Mark as dirty since we're changing the finished status
-    );
+    final updatedTask = task.copyWith(finished: true, dirty: true);
 
     await updateTask(updatedTask);
   }
@@ -483,22 +510,7 @@ class CacheManager with PerformanceMonitoring {
     print('  now (UTC): $now');
     print('  newSuggestibleAt: $newSuggestibleAt');
 
-    final updatedTask = Task(
-      id: task.id,
-      categoryId: task.categoryId,
-      headline: task.headline,
-      notes: task.notes,
-      ownerId: task.ownerId,
-      createdAt: task.createdAt,
-      suggestibleAt: newSuggestibleAt,
-      triggersAt: task.triggersAt,
-      deferral: newDeferral,
-      links: task.links,
-      processedLinks: task.processedLinks,
-      finished: task.finished,
-      dirty:
-          true, // Mark as dirty since we're changing suggestibleAt and deferral
-    );
+    final updatedTask = task.copyWith(suggestibleAt: newSuggestibleAt, deferral: newDeferral, dirty: true);
 
     // Use the updateTask method which handles dirty flag logic
     await updateTask(updatedTask);
@@ -530,22 +542,7 @@ class CacheManager with PerformanceMonitoring {
     final task = _currentTasks![taskIndex];
     final utcNow = DateTime.now().toUtc(); // Use UTC directly
 
-    final updatedTask = Task(
-      id: task.id,
-      categoryId: task.categoryId,
-      headline: task.headline,
-      notes: task.notes,
-      ownerId: task.ownerId,
-      createdAt: task.createdAt,
-      suggestibleAt: utcNow, // Set to current UTC time for consistency
-      triggersAt: task.triggersAt,
-      deferral: 1, // Reset deferral to 1 when reviving
-      links: task.links,
-      processedLinks: task.processedLinks,
-      finished: task.finished,
-      dirty:
-          true, // Mark as dirty since we're changing suggestibleAt and deferral
-    );
+    final updatedTask = task.copyWith(suggestibleAt: utcNow, deferral: 1, dirty: true);
 
     // Use the updateTask method which handles dirty flag logic
     await updateTask(updatedTask);
@@ -562,22 +559,7 @@ class CacheManager with PerformanceMonitoring {
 
     final task = _currentTasks![taskIndex];
 
-    final updatedTask = Task(
-      id: task.id,
-      categoryId: task.categoryId,
-      headline: task.headline,
-      notes: task.notes,
-      ownerId: task.ownerId,
-      createdAt: task.createdAt,
-      suggestibleAt: task.suggestibleAt,
-      triggersAt: task.triggersAt,
-      deferral: 1, // Reset deferral to 1 when unfinishing
-      links: task.links,
-      processedLinks: task.processedLinks,
-      finished: false, // Set to false
-      dirty:
-          true, // Mark as dirty since we're changing the finished state and deferral
-    );
+    final updatedTask = task.copyWith(deferral: 1, finished: false, dirty: true);
 
     // Use the updateTask method which handles dirty flag logic
     await updateTask(updatedTask);
@@ -595,22 +577,7 @@ class CacheManager with PerformanceMonitoring {
 
     final task = _currentTasks![taskIndex];
 
-    final updatedTask = Task(
-      id: task.id,
-      categoryId: task.categoryId,
-      headline: task.headline,
-      notes: task.notes,
-      ownerId: task.ownerId,
-      createdAt: task.createdAt,
-      suggestibleAt: task.suggestibleAt,
-      triggersAt: task.triggersAt,
-      deferral: task.deferral,
-      links: task.links,
-      processedLinks: task.processedLinks,
-      finished: task.finished,
-      shared: shared,
-      dirty: true, // Mark as dirty since we're changing the shared state
-    );
+    final updatedTask = task.copyWith(shared: shared, dirty: true);
 
     // Use the updateTask method which handles dirty flag logic
     await updateTask(updatedTask);
@@ -1146,20 +1113,7 @@ class CacheManager with PerformanceMonitoring {
 
       // Update notes if description is provided
       if (item.description != null && item.description!.isNotEmpty) {
-        final updatedTask = Task(
-          id: existingTask.id,
-          categoryId: existingTask.categoryId,
-          headline: existingTask.headline,
-          notes: item.description,
-          ownerId: existingTask.ownerId,
-          createdAt: existingTask.createdAt,
-          suggestibleAt: existingTask.suggestibleAt,
-          triggersAt: existingTask.triggersAt,
-          deferral: existingTask.deferral,
-          links: existingTask.links,
-          processedLinks: existingTask.processedLinks,
-          finished: existingTask.finished,
-        );
+        final updatedTask = existingTask.copyWith(notes: item.description, dirty: false);
 
         await updateTask(updatedTask);
         existingTask = updatedTask;
@@ -1180,20 +1134,7 @@ class CacheManager with PerformanceMonitoring {
         print('CacheManager: Adding link ${item.link} to task "${item.title}"');
 
         final updatedLinks = List<String>.from(currentLinks)..add(item.link!);
-        final updatedTask = Task(
-          id: existingTask.id,
-          categoryId: existingTask.categoryId,
-          headline: existingTask.headline,
-          notes: existingTask.notes,
-          ownerId: existingTask.ownerId,
-          createdAt: existingTask.createdAt,
-          suggestibleAt: existingTask.suggestibleAt,
-          triggersAt: existingTask.triggersAt,
-          deferral: existingTask.deferral,
-          links: updatedLinks,
-          processedLinks: existingTask.processedLinks,
-          finished: existingTask.finished,
-        );
+        final updatedTask = existingTask.copyWith(links: updatedLinks, dirty: false);
 
         await updateTask(updatedTask);
       } else {

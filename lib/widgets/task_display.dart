@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:meaning_to/theme/app_colors.dart';
 import 'package:meaning_to/models/task.dart';
 import 'package:meaning_to/widgets/link_display.dart';
+import 'package:meaning_to/widgets/priority_control.dart';
 import 'package:meaning_to/utils/auth.dart';
 import 'package:meaning_to/utils/synopsis_fetcher.dart';
 import 'package:flutter_html/flutter_html.dart';
@@ -21,6 +22,10 @@ class TaskDisplay extends StatefulWidget {
   final bool isSnagged;
   final VoidCallback? onSnag;
   final VoidCallback? onSnagAgain;
+  // Priority: when set, − / + buttons flank the swatch; otherwise the swatch
+  // is shown read-only (if [showPriority]).
+  final ValueChanged<int>? onPriorityChanged;
+  final bool showPriority;
 
   const TaskDisplay({
     super.key,
@@ -36,6 +41,8 @@ class TaskDisplay extends StatefulWidget {
     this.isSnagged = false,
     this.onSnag,
     this.onSnagAgain,
+    this.onPriorityChanged,
+    this.showPriority = true,
   });
 
   /// Builds a widget to display a task, with optional controls.
@@ -479,6 +486,18 @@ class _TaskDisplayState extends State<TaskDisplay> {
                     ),
                   ],
                 ),
+                if (widget.showPriority)
+                  Padding(
+                    padding: EdgeInsets.only(
+                        top: widget.onPriorityChanged != null ? 2 : 6),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: PriorityControl(
+                        priority: widget.task.priority,
+                        onChanged: widget.onPriorityChanged,
+                      ),
+                    ),
+                  ),
                 // Show notes if expanded and present (either existing or fetched)
                 if (_isExpanded) ...[
                   // Show loading indicator if fetching notes

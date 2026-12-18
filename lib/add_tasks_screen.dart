@@ -692,6 +692,8 @@ class AddTasksScreenState extends State<AddTasksScreen> {
           createdAt: existingTask.createdAt,
           suggestibleAt: null, // Set to null to move to top
           finished: existingTask.finished,
+          priority: existingTask.priority,
+          hitCount: existingTask.hitCount,
         );
 
         print('  -> Updated task object created with ${updatedTask.links?.length ?? 0} total links');

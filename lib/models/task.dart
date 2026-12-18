@@ -24,6 +24,27 @@ class Task {
   final int? originalId;
   final bool dirty; // Track if task needs database update
 
+  /// Priority on a 0–5 scale; [kNeutralPriority] (2) is neutral, below is
+  /// "bad", above is "good". Hit Me prefers the highest available tier.
+  final int priority;
+
+  /// Number of times Hit Me has passed over this task since its priority was
+  /// last set (or the downgrade prompt was last answered).
+  final int hitCount;
+
+  static const int kMinPriority = 0;
+  static const int kMaxPriority = 5;
+  static const int kNeutralPriority = 2;
+
+  /// Hit Me passes on a high-priority task before offering to downgrade it.
+  static const int kDowngradePromptHits = 3;
+
+  /// hit_count is a Postgres smallint; never write past its range.
+  static const int kMaxHitCount = 32767;
+
+  static int clampPriority(int p) =>
+      p < kMinPriority ? kMinPriority : (p > kMaxPriority ? kMaxPriority : p);
+
   // Static variables for current task management
   static Task? _currentTask;
   static List<Task>? _currentTaskSet;
@@ -53,51 +74,57 @@ class Task {
     this.shared = false,
     this.originalId,
     this.dirty = false, // Initialize as not dirty
+    this.priority = kNeutralPriority,
+    this.hitCount = 0,
   });
 
-  /// Create a copy of this task with the dirty flag set to true
-  Task markDirty() {
+  /// Copy with selected fields replaced. Preserves every field (including
+  /// priority, hitCount, synopsis, shared, originalId) not named.
+  Task copyWith({
+    int? categoryId,
+    String? headline,
+    String? notes,
+    String? synopsis,
+    DateTime? suggestibleAt,
+    bool clearSuggestibleAt = false,
+    DateTime? triggersAt,
+    int? deferral,
+    List<String>? links,
+    List<ProcessedLink>? processedLinks,
+    bool? finished,
+    bool? shared,
+    bool? dirty,
+    int? priority,
+    int? hitCount,
+  }) {
     return Task(
       id: id,
-      categoryId: categoryId,
-      headline: headline,
-      notes: notes,
-      synopsis: synopsis,
+      categoryId: categoryId ?? this.categoryId,
+      headline: headline ?? this.headline,
+      notes: notes ?? this.notes,
+      synopsis: synopsis ?? this.synopsis,
       ownerId: ownerId,
       createdAt: createdAt,
-      suggestibleAt: suggestibleAt,
-      triggersAt: triggersAt,
-      deferral: deferral,
-      links: links,
-      processedLinks: processedLinks,
-      finished: finished,
-      shared: shared,
+      suggestibleAt:
+          clearSuggestibleAt ? null : (suggestibleAt ?? this.suggestibleAt),
+      triggersAt: triggersAt ?? this.triggersAt,
+      deferral: deferral ?? this.deferral,
+      links: links ?? this.links,
+      processedLinks: processedLinks ?? this.processedLinks,
+      finished: finished ?? this.finished,
+      shared: shared ?? this.shared,
       originalId: originalId,
-      dirty: true, // Mark as dirty
+      dirty: dirty ?? this.dirty,
+      priority: clampPriority(priority ?? this.priority),
+      hitCount: hitCount ?? this.hitCount,
     );
   }
 
+  /// Create a copy of this task with the dirty flag set to true
+  Task markDirty() => copyWith(dirty: true);
+
   /// Create a copy of this task with the dirty flag set to false
-  Task markClean() {
-    return Task(
-      id: id,
-      categoryId: categoryId,
-      headline: headline,
-      notes: notes,
-      synopsis: synopsis,
-      ownerId: ownerId,
-      createdAt: createdAt,
-      suggestibleAt: suggestibleAt,
-      triggersAt: triggersAt,
-      deferral: deferral,
-      links: links,
-      processedLinks: processedLinks,
-      finished: finished,
-      shared: shared,
-      originalId: originalId,
-      dirty: false, // Mark as clean
-    );
-  }
+  Task markClean() => copyWith(dirty: false);
 
   factory Task.fromJson(Map<String, dynamic> json) {
     List<String>? parseLinks(dynamic linksData) {
@@ -189,6 +216,10 @@ class Task {
       shared: json['shared'] as bool? ?? false,
       originalId: json['original_id'] as int?,
       dirty: false, // Tasks loaded from database are not dirty
+      priority: clampPriority(
+          (json['priority'] as num?)?.toInt() ?? kNeutralPriority),
+      hitCount: ((json['hit_count'] as num?)?.toInt() ?? 0)
+          .clamp(0, kMaxHitCount),
     );
 
     // Only update database for legacy tasks that needed suggestible_at set
@@ -218,6 +249,8 @@ class Task {
       'shared': shared,
       'original_id': originalId,
       'dirty': dirty, // Include dirty flag in JSON
+      'priority': priority,
+      'hit_count': hitCount,
     };
   }
 
@@ -375,21 +408,7 @@ class Task {
       await ApiClient.updateTaskFinished(currentTask.id, true);
 
       // Update cache
-      final updatedTask = Task(
-        id: currentTask.id,
-        categoryId: currentTask.categoryId,
-        headline: currentTask.headline,
-        notes: currentTask.notes,
-        synopsis: currentTask.synopsis,
-        ownerId: currentTask.ownerId,
-        createdAt: currentTask.createdAt,
-        suggestibleAt: currentTask.suggestibleAt,
-        triggersAt: currentTask.triggersAt,
-        deferral: currentTask.deferral,
-        links: currentTask.links,
-        processedLinks: currentTask.processedLinks,
-        finished: true, // Set to true
-      );
+      final updatedTask = currentTask.copyWith(finished: true, dirty: false);
 
       // Update the task in the cache
       if (_currentTaskSet != null) {
@@ -439,21 +458,8 @@ class Task {
       await ApiClient.updateTaskDeferral(currentTask.id, newDeferral);
 
       // Update cache
-      final updatedTask = Task(
-        id: currentTask.id,
-        categoryId: currentTask.categoryId,
-        headline: currentTask.headline,
-        notes: currentTask.notes,
-        synopsis: currentTask.synopsis,
-        ownerId: currentTask.ownerId,
-        createdAt: currentTask.createdAt,
-        suggestibleAt: newSuggestibleAt,
-        triggersAt: currentTask.triggersAt,
-        deferral: newDeferral,
-        links: currentTask.links,
-        processedLinks: currentTask.processedLinks,
-        finished: currentTask.finished,
-      );
+      final updatedTask = currentTask.copyWith(
+          suggestibleAt: newSuggestibleAt, deferral: newDeferral, dirty: false);
 
       // Update the task in the cache
       if (_currentTaskSet != null) {
@@ -748,21 +754,7 @@ class Task {
       print('Task.reviveTask(): Database update completed');
 
       // Update cache
-      final updatedTask = Task(
-        id: task.id,
-        categoryId: task.categoryId,
-        headline: task.headline,
-        notes: task.notes,
-        synopsis: task.synopsis,
-        ownerId: task.ownerId,
-        createdAt: task.createdAt,
-        suggestibleAt: now, // Set to current time
-        triggersAt: task.triggersAt,
-        deferral: task.deferral,
-        links: task.links,
-        processedLinks: task.processedLinks,
-        finished: task.finished,
-      );
+      final updatedTask = task.copyWith(suggestibleAt: now, dirty: false);
 
       // Update the task in the cache
       if (_currentTaskSet != null) {

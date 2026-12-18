@@ -32,6 +32,8 @@ import 'package:meaning_to/utils/synopsis_fetcher.dart';
 import 'package:meaning_to/utils/supabase_client.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 import 'package:meaning_to/widgets/task_display.dart';
+import 'package:meaning_to/widgets/priority_control.dart';
+import 'package:meaning_to/theme/design.dart';
 import 'package:meaning_to/widgets/task_search_results.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -1448,6 +1450,10 @@ class HomeScreenState extends State<HomeScreen> {
         if (a.finished != b.finished) {
           return a.finished ? 1 : -1;
         }
+        // Higher priority first; ties fall back to availability order.
+        if (a.priority != b.priority) {
+          return b.priority.compareTo(a.priority);
+        }
         if (a.suggestibleAt == null && b.suggestibleAt == null) {
           return b.createdAt.compareTo(a.createdAt);
         }
@@ -1838,24 +1844,7 @@ class HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _toggleTaskShareFromList(Task task, bool newSharedState) async {
-    final updatedTask = Task(
-      id: task.id,
-      categoryId: task.categoryId,
-      headline: task.headline,
-      notes: task.notes,
-      synopsis: task.synopsis,
-      ownerId: task.ownerId,
-      createdAt: task.createdAt,
-      suggestibleAt: task.suggestibleAt,
-      triggersAt: task.triggersAt,
-      deferral: task.deferral,
-      links: task.links,
-      processedLinks: task.processedLinks,
-      finished: task.finished,
-      shared: newSharedState,
-      originalId: task.originalId,
-      dirty: true,
-    );
+    final updatedTask = task.copyWith(shared: newSharedState, dirty: true);
 
     try {
       await _cacheManager.updateTask(updatedTask);
@@ -2004,6 +1993,9 @@ class HomeScreenState extends State<HomeScreen> {
                     ? null
                     : (newSharedState) =>
                         _toggleTaskShareFromList(task, newSharedState),
+                onPriorityChanged: _canEditPriority
+                    ? (p) => unawaited(_changeTaskPriority(task, p))
+                    : null,
                 isSnagged: taskSnagged,
                 onSnag: _isReadOnly &&
                         !taskSnagged &&
@@ -2314,6 +2306,79 @@ class HomeScreenState extends State<HomeScreen> {
           ),
         ),
       );
+    }
+  }
+
+  /// Priority can be changed only on the user's own (non-borrowed) pursuits,
+  /// and not by guests (who share one demo account).
+  bool get _canEditPriority => !_isReadOnly && !AuthUtils.isGuestUser();
+
+  /// Set [task]'s priority (resets its Hit Me count) and refresh the views.
+  Future<void> _changeTaskPriority(Task task, int priority) async {
+    final newPriority = Task.clampPriority(priority);
+    if (newPriority == task.priority) return;
+    try {
+      final updated = await _cacheManager.setTaskPriority(task.id, newPriority);
+      if (!mounted) return;
+      setState(() {
+        final replacement =
+            updated ?? task.copyWith(priority: newPriority, hitCount: 0);
+        final i = _listModeTasks.indexWhere((t) => t.id == task.id);
+        if (i != -1) _listModeTasks[i] = replacement;
+        if (_randomTask?.id == task.id) _randomTask = replacement;
+      });
+    } catch (e) {
+      print('Error changing task priority: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not change priority: $e'),
+            backgroundColor: AppColors.danger,
+          ),
+        );
+      }
+    }
+  }
+
+  /// Count a Hit Me pass over a high-priority (3–5) task; after
+  /// [Task.kDowngradePromptHits] passes, offer to lower its priority by one.
+  /// Either answer resets the count.
+  Future<void> _recordHitAndMaybeOfferDowngrade(Task task) async {
+    if (!_canEditPriority || task.priority <= Task.kNeutralPriority) return;
+    try {
+      final hit = await _cacheManager.recordHit(task.id);
+      if (hit == null || hit.hitCount < Task.kDowngradePromptHits) return;
+      if (!mounted) return;
+      final current = hit.priority;
+      final lower = current - 1;
+      final downgrade = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Lower its priority?'),
+          content: Text(
+            'You\'ve passed on "${hit.headline}" ${hit.hitCount} times. '
+            'Lower its priority from ${Design.priorityLabels[current]} '
+            'to ${Design.priorityLabels[lower]}?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Keep it'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Lower it'),
+            ),
+          ],
+        ),
+      );
+      // Dismissed (null) counts as "keep" — reset the count either way so
+      // we don't nag on the very next pass.
+      await _cacheManager.setTaskPriority(
+          hit.id, downgrade == true ? lower : current);
+    } catch (e) {
+      // Priority bookkeeping must never block Hit Me.
+      print('Error recording Hit Me pass: $e');
     }
   }
 
@@ -3794,6 +3859,15 @@ class HomeScreenState extends State<HomeScreen> {
                                         children: [
                                           ElevatedButton.icon(
                                             onPressed: () async {
+                                              // Offer the downgrade prompt while
+                                              // the passed-over task is still
+                                              // on screen (only in single view).
+                                              final passedOver = _randomTask;
+                                              if (passedOver != null &&
+                                                  !_showTaskListMode) {
+                                                await _recordHitAndMaybeOfferDowngrade(
+                                                    passedOver);
+                                              }
                                               try {
                                                 setState(() {
                                                   _showTaskListMode = false;
@@ -4022,6 +4096,23 @@ class HomeScreenState extends State<HomeScreen> {
                                                       ),
                                                     ],
                                                   ],
+                                                ),
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                          top: 4),
+                                                  child: PriorityControl(
+                                                    priority:
+                                                        _randomTask!.priority,
+                                                    onDark: true,
+                                                    swatchSize: 18,
+                                                    onChanged: _canEditPriority
+                                                        ? (p) => unawaited(
+                                                            _changeTaskPriority(
+                                                                _randomTask!,
+                                                                p))
+                                                        : null,
+                                                  ),
                                                 ),
                                                 if (_randomTask!.finished) ...[
                                                   const SizedBox(width: 8),
