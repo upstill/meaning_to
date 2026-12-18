@@ -548,6 +548,14 @@ class HomeScreenState extends State<HomeScreen> {
             await ApiClient.updateTaskShared(task.id, newSharedState);
             _performFind();
           },
+          // Search only returns the user's own tasks, so only guests are
+          // excluded. Also syncs Home's cache if the task is loaded there.
+          onPriorityChanged: AuthUtils.isGuestUser()
+              ? null
+              : (p) async {
+                  await _changeTaskPriority(task, p);
+                  _performFind();
+                },
         ),
       ),
     );

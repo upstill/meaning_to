@@ -444,7 +444,9 @@ class CacheManager with PerformanceMonitoring {
   Future<Task?> setTaskPriority(int taskId, int priority) async {
     final taskIndex = _currentTasks?.indexWhere((t) => t.id == taskId) ?? -1;
     final newPriority = Task.clampPriority(priority);
-    if (!_isUnsavedCategory) {
+    // Skip the DB write only for a task of the current, not-yet-saved pursuit;
+    // a task from elsewhere (e.g. a search result) is always persisted.
+    if (!(_isUnsavedCategory && taskIndex != -1)) {
       await ApiClient.updateTaskPriority(taskId, newPriority, hitCount: 0);
     }
     if (taskIndex == -1) return null;
