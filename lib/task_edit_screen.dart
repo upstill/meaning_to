@@ -8,6 +8,8 @@ import 'package:meaning_to/home_screen.dart';
 import 'package:meaning_to/utils/link_to_task_converter.dart';
 import 'package:meaning_to/utils/input_line_parser.dart';
 import 'package:meaning_to/widgets/link_display.dart';
+import 'package:meaning_to/widgets/priority_control.dart';
+import 'package:meaning_to/theme/design.dart';
 import 'package:meaning_to/link_edit_screen.dart';
 import 'package:meaning_to/utils/auth.dart';
 import 'package:meaning_to/utils/cache_manager.dart';
@@ -144,6 +146,8 @@ class _TaskEditScreenState extends State<TaskEditScreen> {
   String? _previewSourceText;
   Future<Map<String, dynamic>>? _previewFuture;
   bool _isShared = false;
+  int _priority = Task.kNeutralPriority;
+  int _initialPriority = Task.kNeutralPriority;
 
   // Local copy of the task for editing
   Task? _localTask;
@@ -244,6 +248,8 @@ class _TaskEditScreenState extends State<TaskEditScreen> {
       // If tasksArePrivate is false, tasks start shared (shared = true)
       _isShared = !_category.tasksArePrivate;
     }
+    _priority = _localTask?.priority ?? Task.kNeutralPriority;
+    _initialPriority = _priority;
 
     // Snapshot the initial state so "Save Changes" can stay disabled until the
     // user actually changes something (existing-task edits only). For an existing
@@ -283,6 +289,7 @@ class _TaskEditScreenState extends State<TaskEditScreen> {
     if (_headlineController.text.trim() != _initialHeadline) return true;
     if (_notesController.text.trim() != _initialNotes) return true;
     if (_isShared != _initialShared) return true;
+    if (_priority != _initialPriority) return true;
     if (_category.id != _initialCategoryId) return true;
     if (_copyMode) return true; // copying into another pursuit is an action
     if (!listEquals(_links, _initialLinks)) return true;
@@ -642,8 +649,9 @@ class _TaskEditScreenState extends State<TaskEditScreen> {
       suggestibleAt: _localTask!.suggestibleAt,
       finished: _localTask!.finished,
       shared: _isShared,
-      priority: _localTask!.priority,
-      hitCount: _localTask!.hitCount,
+      priority: _priority,
+      hitCount:
+          _priority == _localTask!.priority ? _localTask!.hitCount : 0,
     );
   }
 
@@ -1082,7 +1090,12 @@ class _TaskEditScreenState extends State<TaskEditScreen> {
         'shared': _isShared,
         'links':
             allLinks, // PostgreSQL array - always store as array, even if empty
+        'priority': _priority,
       };
+      // A new task, a copy, or a priority change starts a fresh Hit Me count.
+      if (creatingNew || _priority != _localTask!.priority) {
+        data['hit_count'] = 0;
+      }
 
       // Persist a synopsis resolved from the pasted link (page description →
       // synopsis, NOT notes). Only set it when we actually have one, so an update
@@ -1404,6 +1417,7 @@ class _TaskEditScreenState extends State<TaskEditScreen> {
     if (_headlineController.text != _localTask!.headline) return true;
     if ((_notesController.text) != (_localTask!.notes ?? '')) return true;
     if (_isShared != _localTask!.shared) return true;
+    if (_priority != _localTask!.priority) return true;
     // Compare links
     final origLinks = _localTask!.links ?? <String>[];
     if (_links.length != origLinks.length) return true;
@@ -1775,6 +1789,30 @@ class _TaskEditScreenState extends State<TaskEditScreen> {
                         minLines: 3,
                         maxLines: 10,
                         enabled: !_isLoading,
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          const Text(
+                            'Priority',
+                            style: TextStyle(fontSize: 16),
+                          ),
+                          const SizedBox(width: 8),
+                          PriorityControl(
+                            priority: _priority,
+                            swatchSize: 20,
+                            onChanged: _isLoading
+                                ? null
+                                : (p) => setState(
+                                    () => _priority = Task.clampPriority(p)),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            Design.priorityLabels[_priority],
+                            style: const TextStyle(
+                                fontSize: 14, color: Design.textMuted),
+                          ),
+                        ],
                       ),
                       if (_error != null) ...[
                         const SizedBox(height: 16),

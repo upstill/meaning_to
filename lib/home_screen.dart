@@ -3126,6 +3126,7 @@ class HomeScreenState extends State<HomeScreen> {
           'shared': task.shared,
           'links': task.links ?? [],
           'synopsis': task.synopsis,
+          'priority': task.priority,
         });
       }
     } catch (e) {
